@@ -1,13 +1,13 @@
 # rov-control
 
-重组后的 ROV/AUV 控制系统代码仓库，用于统一管理下位机固件、上位机/树莓派控制与遥测程序、通信协议文档及测试工具。
+重组后的 ROV/AUV 控制系统代码仓库，用于统一管理 STM32 下位机 8 推固件、香橙派 5 Max（Orange Pi 5 Max）中控与遥测程序、通信协议文档及测试工具。
 
 ## 目录结构
 
 | 目录 | 说明 |
 | --- | --- |
-| `firmware/` | STM32 下位机固件（主控、推进器混控、传感器与姿态控制等） |
-| `companion/` | 上位机 / 树莓派端控制与遥测程序（Python） |
+| `firmware/` | STM32F405 下位机 8 推固件（主控、推进器混控、舵机、IMU 与欧拉角遥测） |
+| `companion/` | 香橙派 5 Max（RK3588）中控全双工串口驱动与遥测解码程序（Python） |
 | `docs/` | 系统架构、通信协议与开发规范文档 |
 | `tests/` | 协议联调、控制算法与集成测试 |
 | `tools/` | 调试、烧录、日志分析等辅助脚本 |
@@ -38,7 +38,7 @@ cmake --build --preset local-firmware-release
 # 运行宿主机 C 单测与 C↔Python 遥测联调
 cmake --preset local-host-tests
 ctest --test-dir E:\project_rov\.cache\build\rov-control\local-host-tests --output-on-failure
-python -m pytest tests/test_telemetry_interop.py -v
+python -m pytest tests/test_telemetry_interop.py tests/test_companion_link.py -v
 ```
 
 ## 开发约定

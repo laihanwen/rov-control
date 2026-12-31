@@ -26,6 +26,10 @@
 /* RC link-loss failsafe timeout (ms since last valid 11-byte frame) */
 #define ROV_RC_FAILSAFE_TIMEOUT_MS  500U
 
+/* USART2 companion/control UART baud rate (Orange Pi 5 Max; keep 9600 for RC compatibility,
+ * can be raised to 115200U once companion fully owns the link) */
+#define ROV_CONTROL_UART_BAUD       9600U
+
 /* USART2 uplink Euler-angle telemetry v1 timing */
 #define ROV_TELEMETRY_PERIOD_MS     100U
 #define ROV_TELEMETRY_MAX_AGE_MS    200U

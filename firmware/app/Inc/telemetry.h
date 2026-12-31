@@ -1,6 +1,6 @@
 /**
  * @file    telemetry.h
- * @brief   USART2 24-byte relative Euler-angle telemetry v1 (STM32 -> Raspberry Pi)
+ * @brief   USART2 24-byte relative Euler-angle telemetry v1 (STM32 -> Orange Pi 5 Max / Companion)
  */
 
 #ifndef __TELEMETRY_H

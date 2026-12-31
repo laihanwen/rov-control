@@ -19,3 +19,8 @@ add_test(
     NAME telemetry_interop
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_telemetry_interop.py
 )
+
+add_test(
+    NAME companion_link
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_companion_link.py
+)

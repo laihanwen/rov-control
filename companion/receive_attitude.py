@@ -9,7 +9,8 @@ from auv_telemetry import Decoder
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', default='/dev/serial0')
+    parser.add_argument('--port', default='/dev/ttyUSB0',
+                        help='Serial device (e.g. /dev/ttyUSB0 or Orange Pi 5 Max 40-pin /dev/ttyS*)')
     parser.add_argument('--baud', type=int, default=9600)
     parser.add_argument('--stale-seconds', type=float, default=1.0)
     args = parser.parse_args()
