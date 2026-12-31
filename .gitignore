@@ -1,0 +1,55 @@
+# C / C++ / CMake / STM32 build outputs
+build/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+*.axf
+*.crf
+*.dep
+*.lnp
+*.iex
+compile_commands.json
+
+# Keil MDK-ARM artifacts
+**/MDK-ARM/**/Objects/
+**/MDK-ARM/**/Listings/
+**/MDK-ARM/DebugConfig/
+**/MDK-ARM/RTE/
+*.uvguix.*
+*.uvoptx.bak
+*.scvd
+*.build_log.htm
+JLinkLog.txt
+
+# STM32CubeMX transient file
+.mxproject
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# IDEs, OS & local backups
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.codex-backups/
+.codex-diagnostics/
+*.zip
