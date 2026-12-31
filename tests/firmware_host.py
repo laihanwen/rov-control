@@ -76,6 +76,13 @@ int HAL_UART_Receive_IT(UART_HandleTypeDef *h, uint8_t *b, uint16_t n)
     h->ErrorCode = HAL_UART_ERROR_NONE;
     return 0;
 }
+int HAL_UART_Transmit_IT(UART_HandleTypeDef *h, uint8_t *b, uint16_t n)
+{
+    (void)h;
+    (void)b;
+    (void)n;
+    return HAL_OK;
+}
 int HAL_UART_AbortReceive(UART_HandleTypeDef *h)
 {
     if (h->Instance == USART1) {

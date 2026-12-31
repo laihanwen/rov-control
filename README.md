@@ -14,18 +14,31 @@
 
 ## 构建与环境验证（方案 A）
 
-本仓库推荐统一使用 **CMake + Ninja + Arm GNU Toolchain (`arm-none-eabi-gcc`)** 编译 STM32F405RGTx 固件，使用宿主机 GCC 运行 C 单元测试，使用 Python 运行上位机/协议测试。
+本仓库统一使用 **CMake + Ninja + Arm GNU Toolchain (`arm-none-eabi-gcc`)** 编译 STM32F405RGTx 8 推固件，使用宿主机 MinGW `gcc` 运行 C 单元测试，使用 Python 运行上位机/协议测试。
 
 - 工具链文件：[cmake/toolchains/arm-none-eabi-gcc.cmake](cmake/toolchains/arm-none-eabi-gcc.cmake)
-- 预设文件：[CMakePresets.json](CMakePresets.json)（支持 `firmware-debug`、`firmware-release`、`host-tests`）
+- 预设文件：[CMakePresets.json](CMakePresets.json)（`firmware-debug`、`firmware-release`、`host-tests`）
 - 本机 E 盘覆盖预设：`CMakeUserPresets.json`（已被 `.gitignore` 忽略，将构建目录与 `ccache` 等缓存重定向至 E 盘）
+- 硬件/参数集中配置：[firmware/app/Inc/rov_config.h](firmware/app/Inc/rov_config.h)
+- 通信协议与引脚映射：[docs/protocol.md](docs/protocol.md)
 - 环境自检脚本：[tools/verify_env.py](tools/verify_env.py)
 
-运行环境自检：
+常用命令（在 PowerShell 中先激活 E 盘环境）：
 
 ```powershell
 . E:\project_rov\.cache\env.ps1
 python tools/verify_env.py
+
+# 交叉编译 STM32 固件
+cmake --preset local-firmware-debug
+cmake --build --preset local-firmware-debug
+cmake --preset local-firmware-release
+cmake --build --preset local-firmware-release
+
+# 运行宿主机 C 单测与 C↔Python 遥测联调
+cmake --preset local-host-tests
+ctest --test-dir E:\project_rov\.cache\build\rov-control\local-host-tests --output-on-failure
+python -m pytest tests/test_telemetry_interop.py -v
 ```
 
 ## 开发约定

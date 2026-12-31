@@ -51,6 +51,7 @@ set(APP_SOURCES
     app/Src/PID.c
     app/Src/RC.c
     app/Src/imu.c
+    app/Src/telemetry.c
 )
 
 add_executable(rov_firmware

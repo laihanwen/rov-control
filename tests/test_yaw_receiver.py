@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--gcc", type=str, default=None)
     args = parser.parse_args()
     tests = Path(__file__).with_name("yaw_receiver_cases.c").read_text(encoding="utf-8")
-    run_c(control_source() + tests, vcvars=args.vcvars, name="yaw-receiver", compiler=args.gcc)
+    run_c(control_source(include_telemetry=True) + tests, vcvars=args.vcvars, name="yaw-receiver", compiler=args.gcc)
 
 
 if __name__ == "__main__":

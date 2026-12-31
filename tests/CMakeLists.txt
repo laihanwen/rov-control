@@ -14,3 +14,8 @@ add_test(
     NAME eight_thruster_control
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_eight_thruster_control.py
 )
+
+add_test(
+    NAME telemetry_interop
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_telemetry_interop.py
+)

@@ -12,6 +12,7 @@
 #include "tim.h"
 #include "iwdg.h"
 #include "rov_config.h"
+#include "telemetry.h"
 #include <math.h>
 #include <string.h>
 
@@ -139,6 +140,7 @@ void Mate_Init(void)
     h30_configure();
 
     RC_ResetLinkState();
+    Telemetry_Reset();
 
     // 启动 8 推进器 PWM（映射与 Mate_Task 完全一致）
     HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_1);  // Motor 1: 左前水平 (PA6)
@@ -288,6 +290,9 @@ void Mate_Task(void)
     __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_2, (uint32_t)(t6 + 0.5f));
     __HAL_TIM_SET_COMPARE(&htim4,  TIM_CHANNEL_3, (uint32_t)(t7 + 0.5f));
     __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_1, (uint32_t)(t8 + 0.5f));
+
+    // USART2 上行 24 字节欧拉角遥测（最高 10 Hz，非阻塞中断发送）
+    Telemetry_Task();
 
     HAL_IWDG_Refresh(&hiwdg);
 }

@@ -234,7 +234,7 @@ def main():
     parser.add_argument("--vcvars", type=Path, default=None)
     parser.add_argument("--gcc", type=str, default=None)
     args = parser.parse_args()
-    run_c(control_source() + TESTS_C, vcvars=args.vcvars,
+    run_c(control_source(include_telemetry=True) + TESTS_C, vcvars=args.vcvars,
           name="eight-thruster", strict=True, compiler=args.gcc)
     run_c(imu_source(), vcvars=args.vcvars,
           name="imu-wrap", strict=True, compiler=args.gcc)
