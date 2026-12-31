@@ -1,17 +1,75 @@
 /**
  * @file    PID.c
- * @brief   位置式 PID 控制器实现
+ * @brief   位置式 PID 控制器实现（微分先行、平滑积分分离、条件抗饱和、真实 dt）
  */
 
+#include <math.h>
 #include <stddef.h>
 #include "PID.h"
+#include "rov_config.h"
 
 // 全局 PID 实例（姿态控制）
 PID_TYPE PID_pit, PID_yaw, PID_rol;
 
-/**
- * @brief  初始化 PID 控制器参数
- */
+static float32_t PID_Wrap180(float32_t angle)
+{
+    while (angle > 180.0f)  angle -= 360.0f;
+    while (angle < -180.0f) angle += 360.0f;
+    return angle;
+}
+
+static void PID_UpdateCore(PID_TYPE *PID, float32_t error, float32_t measure,
+                           float32_t dt_s, uint8_t wrap_meas)
+{
+    float32_t dt_clamped = dt_s;
+    if (dt_clamped < ROV_CONTROL_MIN_DT_S) dt_clamped = ROV_CONTROL_MIN_DT_S;
+    if (dt_clamped > ROV_CONTROL_MAX_DT_S) dt_clamped = ROV_CONTROL_MAX_DT_S;
+    float32_t dt_ratio = dt_clamped / ROV_CONTROL_NOMINAL_DT_S;
+
+    PID->Error = error;
+
+    // 微分先行：仅对测量值求导，避免目标阶跃引发微分冲击；首拍输出 0
+    if (!PID->HasPrev)
+    {
+        PID->PreMeasure = measure;
+        PID->HasPrev = 1U;
+        PID->Differ = 0.0f;
+    }
+    else
+    {
+        float32_t d_meas = wrap_meas
+                         ? PID_Wrap180(measure - PID->PreMeasure)
+                         : (measure - PID->PreMeasure);
+        PID->Differ = -d_meas / dt_ratio;
+        PID->PreMeasure = measure;
+    }
+
+    PID->Pout = PID->P * error;
+    PID->Dout = PID->D * PID->Differ;
+
+    // 平滑积分分离 + 条件抗饱和：超阈值仅暂停累加，绝不瞬间清零 Iout
+    float32_t preview = PID->Pout + PID->I * PID->Integral + PID->Dout;
+    uint8_t in_band = (fabsf(error) <= PID->Ilimit) ? 1U : 0U;
+    uint8_t sat_high = (preview >= PID->OutMax && error > 0.0f) ? 1U : 0U;
+    uint8_t sat_low  = (preview <= PID->OutMin && error < 0.0f) ? 1U : 0U;
+    PID->Ilimit_flag = in_band ? 1.0f : 0.0f;
+
+    if (in_band && !sat_high && !sat_low)
+    {
+        PID->Integral += error * dt_ratio;
+        if (PID->Integral > PID->Irang)  PID->Integral = PID->Irang;
+        if (PID->Integral < -PID->Irang) PID->Integral = -PID->Irang;
+    }
+
+    PID->Iout   = PID->I * PID->Integral;
+    PID->OutPut = PID->Pout + PID->Iout + PID->Dout;
+
+    if (PID->OutPut < PID->OutMin) PID->OutPut = PID->OutMin;
+    if (PID->OutPut > PID->OutMax) PID->OutPut = PID->OutMax;
+
+    PID->PreError = error;
+}
+
 void PID_Init(PID_TYPE *PID, float32_t P, float32_t I, float32_t D,
               float32_t min, float32_t max)
 {
@@ -22,54 +80,40 @@ void PID_Init(PID_TYPE *PID, float32_t P, float32_t I, float32_t D,
     PID->D = D;
     PID->OutMin = min;
     PID->OutMax = max;
-
-    PID->Error     = 0;
-    PID->PreError  = 0;
-    PID->Differ    = 0;
-    PID->Integral  = 0;
-    PID->Ilimit    = 10.0f;
-    PID->Ilimit_flag = 1;
-    PID->Irang     = 100.0f;
-    PID->Pout      = 0;
-    PID->Iout      = 0;
-    PID->Dout      = 0;
-    PID->OutPut    = 0;
+    PID->Ilimit = 10.0f;
+    PID->Irang  = 100.0f;
+    PID_Reset(PID);
 }
 
-/**
- * @brief  位置式 PID 计算（角度环/速度环共用）
- * @param  target   目标值
- * @param  measure  测量值
- */
+void PID_Reset(PID_TYPE *PID)
+{
+    if (PID == NULL) return;
+    PID->Error       = 0.0f;
+    PID->PreError    = 0.0f;
+    PID->PreMeasure  = 0.0f;
+    PID->Differ      = 0.0f;
+    PID->Integral    = 0.0f;
+    PID->Ilimit_flag = 1.0f;
+    PID->Pout        = 0.0f;
+    PID->Iout        = 0.0f;
+    PID->Dout        = 0.0f;
+    PID->OutPut      = 0.0f;
+    PID->HasPrev     = 0U;
+}
+
+void PID_Update(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s)
+{
+    if (PID == NULL) return;
+    PID_UpdateCore(PID, target - measure, measure, dt_s, 0U);
+}
+
+void PID_UpdateWrapped(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s)
+{
+    if (PID == NULL) return;
+    PID_UpdateCore(PID, PID_Wrap180(target - measure), measure, dt_s, 1U);
+}
+
 void PID_Postion_Cal(PID_TYPE *PID, float32_t target, float32_t measure)
 {
-    PID->Error  = target - measure;
-    PID->Differ = PID->Error - PID->PreError;
-
-    // 积分分离：误差过大时暂停积分
-    if (PID->Error > PID->Ilimit)
-        PID->Ilimit_flag = 0;
-    else if (PID->Error < -PID->Ilimit)
-        PID->Ilimit_flag = 0;
-    else
-        PID->Ilimit_flag = 1;
-
-    if (PID->Ilimit_flag)
-    {
-        PID->Integral += PID->Error;
-        // 积分限幅
-        if (PID->Integral > PID->Irang)  PID->Integral = PID->Irang;
-        if (PID->Integral < -PID->Irang) PID->Integral = -PID->Irang;
-    }
-
-    PID->Pout   = PID->P * PID->Error;
-    PID->Iout   = PID->Ilimit_flag * PID->I * PID->Integral;
-    PID->Dout   = PID->D * PID->Differ;
-    PID->OutPut = PID->Pout + PID->Iout + PID->Dout;
-
-    // 输出限幅
-    if (PID->OutPut < PID->OutMin) PID->OutPut = PID->OutMin;
-    if (PID->OutPut > PID->OutMax) PID->OutPut = PID->OutMax;
-
-    PID->PreError = PID->Error;
+    PID_Update(PID, target, measure, ROV_CONTROL_NOMINAL_DT_S);
 }

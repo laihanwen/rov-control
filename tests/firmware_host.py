@@ -101,7 +101,9 @@ int HAL_UART_AbortReceive(UART_HandleTypeDef *h)
 /* IMU input is supplied by each test; parsing/configuration is outside scope. */
 FLOAT_Angle Angle_Measure;
 uint8_t imu_data_ready;
-uint8_t imu_offset_calibrated;
+uint8_t imu_offset_calibrated = 1U;
+static uint8_t mock_imu_use_fake_tick = 1U;
+static uint32_t mock_imu_sample_ms = 0U;
 void h30_configure(void) {}
 void h30_reset_parser(void) { h30_parser_reset_count++; }
 uint8_t h30_data_callback(uint8_t byte) { (void)byte; return 0; }
@@ -112,7 +114,7 @@ void IMU_GetSnapshot(FLOAT_Angle *angle, uint32_t *sample_id,
     __disable_irq();
     if (angle != NULL)      *angle      = Angle_Measure;
     if (sample_id != NULL)  *sample_id  = 0;
-    if (sample_ms != NULL)  *sample_ms  = 0;
+    if (sample_ms != NULL)  *sample_ms  = mock_imu_use_fake_tick ? fake_tick : mock_imu_sample_ms;
     if (calibrated != NULL) *calibrated = imu_offset_calibrated;
     __set_PRIMASK(primask);
 }

@@ -34,4 +34,12 @@
 #define ROV_TELEMETRY_PERIOD_MS     100U
 #define ROV_TELEMETRY_MAX_AGE_MS    200U
 
+/* Control loop timing & sensor safety */
+#define ROV_CONTROL_PERIOD_MS       10U
+#define ROV_CONTROL_NOMINAL_DT_S    0.01f
+#define ROV_CONTROL_MIN_DT_S        0.002f
+#define ROV_CONTROL_MAX_DT_S        0.050f
+#define ROV_IMU_TIMEOUT_MS          300U
+#define ROV_RC_DEADZONE             35U
+
 #endif

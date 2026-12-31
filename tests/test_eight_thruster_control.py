@@ -22,6 +22,9 @@ static void send_frame(const uint8_t *frame)
 static void reset_all(void)
 {
     fake_tick = fake_primask = 0;
+    imu_offset_calibrated = 1U;
+    mock_imu_use_fake_tick = 1U;
+    mock_imu_sample_ms = 0U;
     memset(&Angle_Measure, 0, sizeof(Angle_Measure));
     memset(&htim2, 0, sizeof(htim2));
     memset(&htim3, 0, sizeof(htim3));
@@ -151,6 +154,75 @@ int main(void)
     Mate_Task();
     CHECK(htim3.ccr[TIM_CHANNEL_1] == (uint32_t)(1488 + 300));
     puts("PASS RC failsafe neutral/timeout/rollover/recovery");
+
+    /* 7. Continuous joystick deadband (no 36/255 step jump). */
+    CHECK(RC_Matching(0) == 0U);
+    CHECK(RC_Matching(35) == 0U);
+    CHECK(RC_Matching(36) == 1U);
+    CHECK(RC_Matching(255) == 255U);
+    puts("PASS continuous joystick deadband remapping");
+
+    /* 8. PID smooth integral separation + conditional anti-windup. */
+    PID_TYPE pid;
+    PID_Init(&pid, 2.0f, 1.0f, 0.5f, -50.0f, 50.0f);
+    PID_Update(&pid, 5.0f, 0.0f, 0.01f); /* inside Ilimit=10 -> integrates +5 */
+    NEAR(pid.Integral, 5.0f, 1e-4f);
+    NEAR(pid.Iout, 5.0f, 1e-4f);
+    PID_Update(&pid, 20.0f, 0.0f, 0.01f); /* outside Ilimit -> pauses accumulation, keeps Iout smooth! */
+    NEAR(pid.Integral, 5.0f, 1e-4f);
+    NEAR(pid.Iout, 5.0f, 1e-4f);
+    NEAR(pid.Dout, 0.0f, 1e-4f); /* derivative-on-measurement: zero kick on target step! */
+    /* dt scaling: 2x period -> 2x integral, 0.5x derivative */
+    PID_Update(&pid, 20.0f, 18.0f, 0.02f); /* err=2 inside band, dt_ratio=2, d_meas=+18 */
+    NEAR(pid.Integral, 9.0f, 1e-4f);       /* 5 + 2*2 */
+    NEAR(pid.Differ, -9.0f, 1e-4f);        /* -18 / 2 */
+    /* Wrapped YAW derivative: +179 -> -179 is +2 deg, NOT -358 deg */
+    PID_Init(&pid, 1.0f, 0.0f, 1.0f, -100.0f, 100.0f);
+    PID_UpdateWrapped(&pid, 0.0f, 179.0f, 0.01f);
+    PID_UpdateWrapped(&pid, 0.0f, -179.0f, 0.01f);
+    NEAR(pid.Differ, -2.0f, 1e-4f);
+    puts("PASS PID smooth integral separation, derivative-on-measurement, dt scaling, YAW wrap");
+
+    /* 9. IMU uncalibrated & timeout (>300ms) safety degrades cleanly to manual RC. */
+    reset_all();
+    Angle_Measure.pit = -45.0f;
+    imu_offset_calibrated = 0U;
+    memcpy(frame, neutral_frame, sizeof(frame));
+    frame[2] = 255; frame[6] = 1; /* surge forward mid (300) */
+    send_frame(frame);
+    Mate_Task();
+    CHECK(htim3.ccr[TIM_CHANNEL_1] == (uint32_t)(1488 + 300)); /* manual horizontal OK */
+    CHECK(htim12.ccr[TIM_CHANNEL_2] == 1488U);                 /* vertical PID zeroed */
+    CHECK(htim3.ccr[TIM_CHANNEL_2] == 1488U);
+    /* Calibrated but stale sample (>= 300ms old) also disables PID */
+    imu_offset_calibrated = 1U;
+    mock_imu_use_fake_tick = 0U;
+    fake_tick = 1000U;
+    mock_imu_sample_ms = 600U; /* 400ms stale */
+    send_frame(frame);
+    Mate_Task();
+    CHECK(htim12.ccr[TIM_CHANNEL_2] == 1488U);
+    CHECK(htim3.ccr[TIM_CHANNEL_2] == 1488U);
+    puts("PASS IMU uncalibrated and timeout safety gating");
+
+    /* 10. Two-stage proportional desaturation (pure RC diagonal & Roll+Pitch PID). */
+    float pid_g[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float rc_g[4]  = {600.0f, 300.0f, -600.0f, -300.0f};
+    float out_g[4] = {0};
+    Mix_Thruster_Group(pid_g, rc_g, out_g, 0, 4);
+    NEAR(out_g[0],  450.0f, 0.01f);
+    NEAR(out_g[1],  225.0f, 0.01f); /* ratio preserved: 300 * (450/600) = 225 */
+    NEAR(out_g[2], -450.0f, 0.01f);
+    NEAR(out_g[3], -225.0f, 0.01f);
+    float pid_v[4] = {900.0f, 450.0f, -900.0f, -450.0f};
+    float rc_v[4]  = {100.0f, 100.0f, 100.0f, 100.0f};
+    float out_v[4] = {0};
+    Mix_Thruster_Group(pid_v, rc_v, out_v, 0, 4);
+    NEAR(out_v[0],  450.0f, 0.01f); /* PID scaled by 0.5, RC headroom=0 -> rc_scale=0 */
+    NEAR(out_v[1],  225.0f, 0.01f); /* Roll/Pitch ratio 2:1 preserved! */
+    NEAR(out_v[2], -450.0f, 0.01f);
+    NEAR(out_v[3], -225.0f, 0.01f);
+    puts("PASS two-stage proportional desaturation");
 
     puts("All 8-thruster control regression cases passed.");
     return 0;

@@ -222,9 +222,11 @@ uint8_t Rc2MyRcKey(uint8_t RcNum)
 }
 
 /**
- * @brief   摇杆死区处理：小于35视为零
+ * @brief   摇杆死区处理：死区内归零，超出后连续线性重映射至 [1, 255]
  */
 uint8_t RC_Matching(uint8_t X)
 {
-    return (X <= 35) ? 0 : X;
+    if (X <= ROV_RC_DEADZONE)
+        return 0U;
+    return (uint8_t)(((uint16_t)(X - ROV_RC_DEADZONE) * 255U) / (255U - ROV_RC_DEADZONE));
 }
