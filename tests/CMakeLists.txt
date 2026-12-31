@@ -9,3 +9,8 @@ add_test(
     NAME yaw_receiver
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_yaw_receiver.py
 )
+
+add_test(
+    NAME eight_thruster_control
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_eight_thruster_control.py
+)

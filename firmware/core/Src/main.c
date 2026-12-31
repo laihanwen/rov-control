@@ -97,20 +97,15 @@ int main(void)
   MX_TIM3_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
-  MX_TIM1_Init();
   MX_TIM12_Init();
   MX_TIM2_Init();
   MX_TIM4_Init();
-  MX_IWDG_Init();
   MX_TIM8_Init();
-  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-	MX_USART1_UART_Init();// 初始化串口
-	USART1_SetBaudRate_460800();// 设置H30的波特率
-  // 启动串口接收中断
-	USART1_Receive_IT_Init();
-	USART2_Receive_IT_Init();
-	Mate_Init();
+  // 启动串口接收中断（IWDG 在 Mate_Init 完成 IMU 配置后启动）
+  USART1_Receive_IT_Init();
+  USART2_Receive_IT_Init();
+  Mate_Init();
 
   /* USER CODE END 2 */
 

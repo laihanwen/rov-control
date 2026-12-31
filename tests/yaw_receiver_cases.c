@@ -12,6 +12,8 @@ static void reset(void)
     fake_tick = fake_primask = 0;
     after_irq_restore = NULL;
     abort_count = clear_count = 0;
+    usart1_abort_count = usart1_clear_count = h30_parser_reset_count = 0;
+    armed_usart1 = NULL;
     for (i = 0; i < MyRcLength; ++i) MyRCKey[i] = LastMyRCKey[i] = 0;
     memset(&Angle_Measure, 0, sizeof Angle_Measure);
     yaw_target = 0;
@@ -194,11 +196,14 @@ int main(void)
     yaw_frames(0, 2);
     CHECK(MyRCKey[YAW_PID_SWITCH] == 1);
     aborted = abort_count;
+    huart1.ErrorCode = HAL_UART_ERROR_ORE;
     HAL_UART_ErrorCallback(&huart1);
     CHECK(abort_count == aborted);
+    CHECK(usart1_abort_count == 1 && usart1_clear_count == 1);
+    CHECK(h30_parser_reset_count == 1 && armed_usart1 != NULL);
     yaw_frames(0, 1);
     CHECK(MyRCKey[YAW_PID_SWITCH] == 0);
-    puts("PASS UART errors discard damaged bytes, preserve mode and rearm reception");
+    puts("PASS UART1 and UART2 errors recover cleanly without cross-talk");
 
     reset();
     for (i = 0; i < MyRcLength; ++i) MyRCKey[i] = (uint8_t)i;

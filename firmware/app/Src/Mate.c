@@ -1,29 +1,7 @@
 /**
  * @file    Mate.c
- * @brief   主控制循环：遥控 → 电机推力计算 → PID修正 → PWM输出
+ * @brief   8推进器主控制循环：遥控 → 推力分配 → PID修正 → 分组抗饱和 → PWM输出
  */
-/*
-                   _ooOoo_
-                  o8888888o
-                  88" . "88
-                  (| -_- |)
-                  O\  =  /O
-               ____/`---'\____
-             .'  \\|     |//  `.
-            /  \\|||  :  |||//  \
-           /  _||||| -:- |||||-  \
-           |   | \\\  -  /// |   |
-           | \_|  ''\---/''  |   |
-           \  .-\__  `-`  ___/-. /
-         ___`. .'  /--.--\  `. . __
-      ."" '<  `.___\_<|>_/___.'  >'"".
-     | | :  `- \`.;`\ _ /`;.`/ - ` : | |
-     \  \ `-.   \_ __\ /__ _/   .-` /  /
-======`-.____`-.___\_____/___.-`____.-'======
-                   `=---='
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-            佛祖保佑       永无BUG
-*/
 
 #include "Mate.h"
 #include "PID.h"
@@ -33,7 +11,9 @@
 #include "RC.h"
 #include "tim.h"
 #include "iwdg.h"
+#include "rov_config.h"
 #include <math.h>
+#include <string.h>
 
 // PID 修正系数（0=关闭, 1=全开）
 float yaw_xishu  = 0;
@@ -42,12 +22,12 @@ float roll_xishu = 1;
 float rc_xishu   = 1;
 
 // PWM 中位值及限幅
-float midvalue = 1488;
+float midvalue = ROV_PWM_NEUTRAL_US;
 
 // YAW PID 相关
 float yaw_target = 0;
 float yaw_micro_rate_dps = 8.0f;          // YAW微操满杆速度，单位：度/秒
-static uint8_t last_yaw_pid_state = 0;   // 上一帧YAW PID开关状态
+static uint8_t last_yaw_pid_state = 0;    // 上一帧YAW PID开关状态
 // YAW微操使用的标称任务周期 10ms
 static const float TASK_DT_S = 0.01f;
 
@@ -110,17 +90,46 @@ static float Yaw_Wrap180(float angle)
 }
 
 /**
- * @brief  PWM 占空比限幅 [midvalue-450, midvalue+450]
+ * @brief 按推进器分组计算姿态优先抗饱和缩放系数（水平与垂直互不干扰）
+ */
+static float Compute_Group_RC_Scale(const float *pid_dev, const float *rc_dev,
+                                    int start, int count)
+{
+    float scale = 1.0f;
+    for (int i = start; i < start + count; ++i)
+    {
+        float pid_abs = fabsf(pid_dev[i]);
+        float rc_abs = fabsf(rc_dev[i]);
+        if (pid_abs >= ROV_PWM_MAX_DEV_US)
+        {
+            return 0.0f;
+        }
+        if ((pid_dev[i] >= 0.0f && rc_dev[i] > 0.0f) ||
+            (pid_dev[i] <= 0.0f && rc_dev[i] < 0.0f))
+        {
+            if (pid_abs + rc_abs > ROV_PWM_MAX_DEV_US)
+            {
+                float s = (ROV_PWM_MAX_DEV_US - pid_abs) / rc_abs;
+                if (s < scale)
+                    scale = s;
+            }
+        }
+    }
+    return scale;
+}
+
+/**
+ * @brief  PWM 占空比限幅 [midvalue - ROV_PWM_MAX_DEV_US, midvalue + ROV_PWM_MAX_DEV_US]
  */
 float constrain(float a)
 {
-    if (a >= midvalue + 450) return midvalue + 450;
-    if (a <= midvalue - 450) return midvalue - 450;
+    if (a >= midvalue + ROV_PWM_MAX_DEV_US) return midvalue + ROV_PWM_MAX_DEV_US;
+    if (a <= midvalue - ROV_PWM_MAX_DEV_US) return midvalue - ROV_PWM_MAX_DEV_US;
     return a;
 }
 
 /**
- * @brief  系统初始化：PID参数、IMU配置、看门狗、定时器PWM启动
+ * @brief  系统初始化：PID参数、IMU配置、定时器PWM启动、最后启动看门狗
  */
 void Mate_Init(void)
 {
@@ -129,44 +138,47 @@ void Mate_Init(void)
     PID_Init(&PID_rol, 5.0f, 0.0f, 0.0f,  -200, 200);
     h30_configure();
 
-    MX_IWDG_Init();
+    RC_ResetLinkState();
 
-    // 启动电机 PWM
-    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_1);  // Motor 1
-    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_2);  // Motor 2
-    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_3);  // Motor 3
-    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_4);  // Motor 4
-    HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_1);  // Motor 5
-    HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_2);  // Motor 6
-    HAL_TIM_PWM_Start(&htim4,  TIM_CHANNEL_3);  // Motor 7
-    HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_3);  // Motor 8
-	HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_2);  // Motor 9
-	HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_1);  // Motor 10
+    // 启动 8 推进器 PWM（映射与 Mate_Task 完全一致）
+    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_1);  // Motor 1: 左前水平 (PA6)
+    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_4);  // Motor 2: 右前水平 (PB1)
+    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_3);  // Motor 3: 左后水平 (PB0)
+    HAL_TIM_PWM_Start(&htim2,  TIM_CHANNEL_3);  // Motor 4: 右后水平 (PB10)
+    HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_2);  // Motor 5: 左前垂直 (PB15)
+    HAL_TIM_PWM_Start(&htim3,  TIM_CHANNEL_2);  // Motor 6: 右前垂直 (PA7)
+    HAL_TIM_PWM_Start(&htim4,  TIM_CHANNEL_3);  // Motor 7: 左后垂直 (PB8)
+    HAL_TIM_PWM_Start(&htim12, TIM_CHANNEL_1);  // Motor 8: 右后垂直 (PB14)
+
     // 启动舵机 PWM：主舵机 PC6/TIM8_CH1，SG90 PC7/TIM8_CH2
-    HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_2);
     HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_2);
 
-    // 初始化电机中位
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_1, 1488);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_2, 1488);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_3, 1488);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_4, 1488);
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_1, 1488);
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, 1488);
-    __HAL_TIM_SET_COMPARE(&htim4,  TIM_CHANNEL_3, 1488);
-    __HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_3, 1488);
+    // 初始化 8 推进器中位
+    uint32_t neutral = (uint32_t)ROV_PWM_NEUTRAL_US;
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_1, neutral);
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_4, neutral);
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_3, neutral);
+    __HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_3, neutral);
+    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, neutral);
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_2, neutral);
+    __HAL_TIM_SET_COMPARE(&htim4,  TIM_CHANNEL_3, neutral);
+    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_1, neutral);
+
     // 主舵机初始位置：PC6/TIM8_CH1，2.0 ms
-    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, 4000);
+    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, 4000U);
     // SG90 上电转到 90 度：TIM8 计数频率 2 MHz，3000 计数 = 1.5 ms
-    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_2, 3000);
+    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_2, 3000U);
     // 遥控数据到来前保持 SA 在中位，防止首轮任务把 SG90 拉回 0 度
     MyRCKey[SA] = 127;
-	__HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_1, 1488);
-	__HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_2, 1488);
+
     pit_target = 0.0f;
     pit_target_cmd = 0.0f;
     pit_increase_active = 0;
     pit_last_tick = HAL_GetTick();
+
+    // 所有阻塞初始化完成后再开启独立看门狗，避免上电余量不足
+    MX_IWDG_Init();
 }
 
 /**
@@ -175,20 +187,42 @@ void Mate_Init(void)
 void Mate_Task(void)
 {
     uint8_t rc_keys[MyRcLength];
+    FLOAT_Angle angle_snap;
+    uint32_t now_ms;
+    uint8_t rc_alive;
+
     HAL_IWDG_Refresh(&hiwdg);
 
     if (imu_data_ready) imu_data_ready = 0;
     HAL_Delay(10);
-    RC_GetSnapshot(rc_keys);
 
-    // ===== 1. 遥控器指令计算 =====
-    RCPower_Calc(&RCPower, rc_keys);
-    RCServo_Calc(rc_keys);
+    now_ms = HAL_GetTick();
+    RC_GetSnapshot(rc_keys);
+    rc_alive = RC_IsLinkAlive(now_ms);
+
+    // ===== 1. 遥控器指令计算（断连保护：归零推进器推力并平滑退出特殊姿态） =====
+    if (!rc_alive)
+    {
+        for (uint8_t i = 1U; i <= 8U; ++i)
+            rc_keys[i] = 0U;
+        rc_keys[SD] = 0U;
+        rc_keys[SI] = 0U;
+        rc_keys[YAW_PID_SWITCH] = 0U;
+        memset(&RCPower, 0, sizeof(RCPower));
+    }
+    else
+    {
+        RCPower_Calc(&RCPower, rc_keys);
+        RCServo_Calc(rc_keys);
+    }
+
+    // 原子读取 IMU 姿态，避免与 USART1 中断产生撕裂读
+    IMU_GetSnapshot(&angle_snap, NULL, NULL, NULL);
 
     // ===== 2. RcData[9]独立控制YAW PID，上升沿锁定当前航向 =====
     if (rc_keys[YAW_PID_SWITCH] == 1U && last_yaw_pid_state == 0U)
     {
-        yaw_target = Yaw_Wrap180(Angle_Measure.yaw);
+        yaw_target = Yaw_Wrap180(angle_snap.yaw);
         PID_yaw.PreError = 0.0f;
         PID_yaw.Integral = 0.0f;
     }
@@ -196,7 +230,6 @@ void Mate_Task(void)
     // PID开启后，原左右自旋摇杆用于缓慢增减YAW目标角
     if (rc_keys[YAW_PID_SWITCH] == 1U)
     {
-        // 符号方向与PID关闭时的直接自旋方向保持一致
         float yaw_stick = ((float)rc_keys[2] - (float)rc_keys[1]) / 255.0f;
         yaw_target += yaw_stick * yaw_micro_rate_dps * TASK_DT_S;
         yaw_target = Yaw_Wrap180(yaw_target);
@@ -205,20 +238,19 @@ void Mate_Task(void)
     last_yaw_pid_state = rc_keys[YAW_PID_SWITCH];
 
     // ===== 2.1 SD使能PITCH；SI按住增加到最多45度，松开保持 =====
-    Pitch_Target_Update(HAL_GetTick(), rc_keys[SD], rc_keys[SI]);
+    Pitch_Target_Update(now_ms, rc_keys[SD], rc_keys[SI]);
 
     // ===== 3. PID 计算 =====
-    // YAW使用最短角度误差，避免跨越+/-180度时产生大幅突变
-    float yaw_error = Yaw_Wrap180(yaw_target - Angle_Measure.yaw);
-    PID_Postion_Cal(&PID_yaw, yaw_error, 0.0f);
-    PID_Postion_Cal(&PID_rol, 0,          Angle_Measure.rol);
-    PID_Postion_Cal(&PID_pit, pit_target, Angle_Measure.pit);
+    float yaw_error = Yaw_Wrap180(yaw_target - angle_snap.yaw);
+    PID_Postion_Cal(&PID_yaw, yaw_error,  0.0f);
+    PID_Postion_Cal(&PID_rol, 0.0f,       angle_snap.rol);
+    PID_Postion_Cal(&PID_pit, pit_target, angle_snap.pit);
 
     // ===== 4. 姿态修正力 + 遥控推力 合并 =====
-    float pid_dev[10], rc_dev[10];
+    float pid_dev[ROV_THRUSTER_COUNT];
+    float rc_dev[ROV_THRUSTER_COUNT];
 
-    // 4a. PID 姿态修正力
-    // 电机1-4：水平电机（yaw），电机5-8：垂直电机（roll/pitch）
+    // 4a. 电机1-4：水平电机（yaw），电机5-8：垂直电机（roll/pitch）
     pid_dev[0] = -yaw_xishu * PID_yaw.OutPut;
     pid_dev[1] =  yaw_xishu * PID_yaw.OutPut;
     pid_dev[2] =  yaw_xishu * PID_yaw.OutPut;
@@ -227,52 +259,35 @@ void Mate_Task(void)
     pid_dev[5] =  roll_xishu * PID_rol.OutPut + pit_xishu * PID_pit.OutPut;
     pid_dev[6] = -roll_xishu * PID_rol.OutPut - pit_xishu * PID_pit.OutPut;
     pid_dev[7] =  roll_xishu * PID_rol.OutPut - pit_xishu * PID_pit.OutPut;
-	pid_dev[8] = 0;//-yaw_xishu * PID_yaw.OutPut;
-    pid_dev[9] = 0;// yaw_xishu * PID_yaw.OutPut;
 
     // 4b. 遥控器推力
-    for (int i = 0; i < 10; i++)
-        rc_dev[i] = rc_xishu * ((float *)&RCPower)[i];
+    const float *rc_arr = (const float *)&RCPower;
+    for (uint8_t i = 0U; i < ROV_THRUSTER_COUNT; ++i)
+        rc_dev[i] = rc_xishu * rc_arr[i];
 
-    // 4c. 防饱和缩放（姿态优先：PID 力不足时自动削减遥控推力）
-    float rc_scale = 1.0f;
-    for (int i = 0; i < 10; i++) {
-        float pid_abs = fabs(pid_dev[i]);
-        if (pid_abs >= 450.0f) {
-            rc_scale = 0.0f;  // PID 满载，强制关闭遥控推力
-        } else {
-            if ((pid_dev[i] >= 0 && rc_dev[i] > 0) || (pid_dev[i] <= 0 && rc_dev[i] < 0)) {
-                if (pid_abs + fabs(rc_dev[i]) > 450.0f) {
-                    float s = (450.0f - pid_abs) / fabs(rc_dev[i]);
-                    if (s < rc_scale) rc_scale = s;
-                }
-            }
-        }
-    }
+    // 4c. 水平/垂直分组独立抗饱和（俯仰/横滚饱和不会清零水平推力）
+    float horiz_scale = Compute_Group_RC_Scale(pid_dev, rc_dev, 0, 4);
+    float vert_scale  = Compute_Group_RC_Scale(pid_dev, rc_dev, 4, 4);
 
     // 4d. 合并并输出 PWM
-    float t1 = constrain(midvalue + Motor_1Polarity * (pid_dev[0] + rc_dev[0] * rc_scale));
-    float t2 = constrain(midvalue + Motor_2Polarity * (pid_dev[1] + rc_dev[1] * rc_scale));
-    float t3 = constrain(midvalue + Motor_3Polarity * (pid_dev[2] + rc_dev[2] * rc_scale));
-    float t4 = constrain(midvalue + Motor_4Polarity * (pid_dev[3] + rc_dev[3] * rc_scale));
-    float t5 = constrain(midvalue + Motor_5Polarity * (pid_dev[4] + rc_dev[4] * rc_scale));
-    float t6 = constrain(midvalue + Motor_6Polarity * (pid_dev[5] + rc_dev[5] * rc_scale));
-    float t7 = constrain(midvalue + Motor_7Polarity * (pid_dev[6] + rc_dev[6] * rc_scale));
-    float t8 = constrain(midvalue + Motor_8Polarity * (pid_dev[7] + rc_dev[7] * rc_scale));
-	float t9 = constrain(midvalue + Motor_9Polarity * (rc_dev[8] * rc_scale));
-    float t10 = constrain(midvalue + Motor_10Polarity * (rc_dev[9] * rc_scale));
+    float t1 = constrain(midvalue + Motor_1Polarity * (pid_dev[0] + rc_dev[0] * horiz_scale));
+    float t2 = constrain(midvalue + Motor_2Polarity * (pid_dev[1] + rc_dev[1] * horiz_scale));
+    float t3 = constrain(midvalue + Motor_3Polarity * (pid_dev[2] + rc_dev[2] * horiz_scale));
+    float t4 = constrain(midvalue + Motor_4Polarity * (pid_dev[3] + rc_dev[3] * horiz_scale));
+    float t5 = constrain(midvalue + Motor_5Polarity * (pid_dev[4] + rc_dev[4] * vert_scale));
+    float t6 = constrain(midvalue + Motor_6Polarity * (pid_dev[5] + rc_dev[5] * vert_scale));
+    float t7 = constrain(midvalue + Motor_7Polarity * (pid_dev[6] + rc_dev[6] * vert_scale));
+    float t8 = constrain(midvalue + Motor_8Polarity * (pid_dev[7] + rc_dev[7] * vert_scale));
 
     // ===== 5. PWM 输出到 TIM =====
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_1, t1);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_4, t2);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_3, t3);
-    __HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_3, t4);
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, t5);
-    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_2, t6);
-    __HAL_TIM_SET_COMPARE(&htim4,  TIM_CHANNEL_3, t7);
-    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_1, t8);
-	__HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_1, t9);
-    __HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_2, t10);
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_1, (uint32_t)(t1 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_4, (uint32_t)(t2 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_3, (uint32_t)(t3 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim2,  TIM_CHANNEL_3, (uint32_t)(t4 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_2, (uint32_t)(t5 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim3,  TIM_CHANNEL_2, (uint32_t)(t6 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim4,  TIM_CHANNEL_3, (uint32_t)(t7 + 0.5f));
+    __HAL_TIM_SET_COMPARE(&htim12, TIM_CHANNEL_1, (uint32_t)(t8 + 0.5f));
 
     HAL_IWDG_Refresh(&hiwdg);
 }

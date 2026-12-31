@@ -3,7 +3,6 @@
 
 #include "main.h"
 
-void IMU_SendDebug(void); 
 typedef struct {
     float pit;  // 俯仰角（对应H30的pitch）
     float rol;  // 横滚角（对应H30的roll）
@@ -29,15 +28,17 @@ typedef struct {
 extern FLOAT_Angle Angle_Measure;
 extern uint8_t imu_data_ready;
 
-// 陀螺仪漂移补偿相关
-extern FLOAT_Angle imu_offset;  // 存储第一次有效数据的偏移量
-extern uint8_t imu_offset_calibrated;  // 标志位：是否已经校准偏移量
-void imu_reset_offset(void);  // 重置偏移量校准（可选功能）
+// 陀螺仪相对零点校准
+extern FLOAT_Angle imu_offset;
+extern uint8_t imu_offset_calibrated;
+void imu_reset_offset(void);
 
 // 函数声明
 void h30_configure(void);
+void h30_reset_parser(void);
 uint8_t h30_data_callback(uint8_t byte);
 void h30_parse_data(uint8_t *data, uint16_t len);
-float h30_bytes_to_float(uint8_t *bytes);
+void IMU_GetSnapshot(FLOAT_Angle *angle, uint32_t *sample_id,
+                     uint32_t *sample_ms, uint8_t *calibrated);
 
 #endif

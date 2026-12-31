@@ -7,6 +7,7 @@
 #define __RC_H
 
 #include "main.h"
+#include "rov_config.h"
 
 // 遥控器按键通道索引（对应 MyRCKey[] 数组下标）
 #define SA  9   // 拨盘开关（对应RcData[5]，控制舵机目标角度值）
@@ -42,10 +43,12 @@ extern volatile uint8_t LastMyRCKey[];
 extern uint8_t RC_SI_In, RC_SI_Out;
 
 // 函数声明
-void   RC_Translate(uint8_t *RcData);
-void   RC_ReceiveByte(uint8_t byte);
-void   RC_ResetReceiver(void);
-void   RC_GetSnapshot(uint8_t *keys);
+void    RC_Translate(uint8_t *raw_frame);
+void    RC_ReceiveByte(uint8_t byte);
+void    RC_ResetReceiver(void);
+void    RC_ResetLinkState(void);
+uint8_t RC_IsLinkAlive(uint32_t now_ms);
+void    RC_GetSnapshot(uint8_t *keys);
 uint8_t Rc2MyRcKey(uint8_t RcNum);
 uint8_t RC_Matching(uint8_t X);
 uint8_t RC_WhetherSE_IN_JustNow(void);

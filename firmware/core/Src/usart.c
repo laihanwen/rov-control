@@ -22,6 +22,7 @@
 
 /* USER CODE BEGIN 0 */
 #include "RC.h"
+#include "imu.h"
 
 /* USER CODE END 0 */
 
@@ -279,13 +280,17 @@ static uint8_t usart2_rx_byte = 0;
 //**回调函数**//
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     if (huart->Instance == USART1) {
+        if (huart->ErrorCode != HAL_UART_ERROR_NONE) {
+            h30_reset_parser();
+            return;
+        }
         // 直接获取接收到的字节（HAL库已放入缓冲区）
         // 注意：中断触发时，接收到的字节在 usart1_rx_buf[usart1_rx_cnt] 中
-        uint8_t received_byte = usart1_rx_buf[usart1_rx_cnt];   
+        uint8_t received_byte = usart1_rx_buf[usart1_rx_cnt];
         // 传递给状态机处理
-        h30_data_callback(received_byte);      
+        h30_data_callback(received_byte);
         // 移动到下一个位置
-        usart1_rx_cnt = (usart1_rx_cnt + 1) % IMU229_MAX_FRAME_LEN;     
+        usart1_rx_cnt = (usart1_rx_cnt + 1) % IMU229_MAX_FRAME_LEN;
         // 继续接收下一个字节
         HAL_UART_Receive_IT(&huart1, &usart1_rx_buf[usart1_rx_cnt], 1);
     }
@@ -302,6 +307,13 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
+    if (huart->Instance == USART1) {
+        HAL_UART_AbortReceive(huart);
+        __HAL_UART_CLEAR_OREFLAG(huart);
+        h30_reset_parser();
+        usart1_rx_cnt = 0;
+        HAL_UART_Receive_IT(huart, &usart1_rx_buf[0], 1);
+    }
     if (huart->Instance == USART2) {
         HAL_UART_AbortReceive(huart);
         __HAL_UART_CLEAR_OREFLAG(huart);

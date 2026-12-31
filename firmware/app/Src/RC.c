@@ -21,6 +21,8 @@ static uint8_t yaw_candidate = 0;
 static uint8_t yaw_confirm_count = 0;
 static uint8_t yaw_have_frame = 0;
 static uint32_t yaw_last_frame_ms = 0;
+static volatile uint8_t rc_has_valid_frame = 0;
+static volatile uint32_t rc_last_valid_ms = 0;
 
 // 丢帧、超时或串口错误只打断候选确认，不改变已经确认的YAW状态。
 static void RC_ResetYawConfirmation(void)
@@ -34,6 +36,33 @@ void RC_ResetReceiver(void)
     rc_rx_count = 0;
     rc_frame_start_ms = 0;
     RC_ResetYawConfirmation();
+}
+
+void RC_ResetLinkState(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    rc_has_valid_frame = 0;
+    rc_last_valid_ms = 0;
+    __set_PRIMASK(primask);
+}
+
+uint8_t RC_IsLinkAlive(uint32_t now_ms)
+{
+    uint8_t has_valid;
+    uint32_t last_ms;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    has_valid = rc_has_valid_frame;
+    last_ms = rc_last_valid_ms;
+    __set_PRIMASK(primask);
+
+    if (!has_valid)
+        return 0U;
+    /* 若快照采样后恰有新帧到达导致 last_ms 略大于 now_ms，视为链路存活 */
+    if ((int32_t)(now_ms - last_ms) < 0)
+        return 1U;
+    return ((uint32_t)(now_ms - last_ms) < ROV_RC_FAILSAFE_TIMEOUT_MS) ? 1U : 0U;
 }
 
 static void RC_UpdateYawSwitch(uint8_t raw, uint32_t now_ms)
@@ -115,44 +144,49 @@ uint8_t RC_SI_In = 0, RC_SI_Out = 0;
  *          RcData[5]=SA, [6]=SC, [7]=SB, [8]=SD/PITCH使能, [9]=YAW PID开关
  *          RcData[10]=SI/PITCH累加按键（1=按住，0=松开）
  */
-void RC_Translate(uint8_t *RcData)
+void RC_Translate(uint8_t *raw_frame)
 {
-    if (RcData == NULL || RcData[0] != RcKey)
+    uint32_t now_ms;
+    if (raw_frame == NULL || raw_frame[0] != RcKey)
     {
         RC_ResetYawConfirmation();
         return;
     }
+
+    now_ms = HAL_GetTick();
+    rc_last_valid_ms = now_ms;
+    rc_has_valid_frame = 1U;
 
     for (int i = 1; i < MyRcLength; i++)
     {
         LastMyRCKey[i] = MyRCKey[i];
     }
 
-    // 摇杆通道1：RC[1] 对应 yaw/左右旋（或左右平移，对调后）
-    if (RcData[1] > 127) { MyRCKey[2] = 0; MyRCKey[1] = RC_Matching(Rc2MyRcKey(RcData[1])); }
-    if (RcData[1] <= 127) { MyRCKey[1] = 0; MyRCKey[2] = RC_Matching(Rc2MyRcKey(RcData[1])); }
+    // 摇杆通道1：RC[1] 对应 yaw/左右旋
+    if (raw_frame[1] > 127) { MyRCKey[2] = 0; MyRCKey[1] = RC_Matching(Rc2MyRcKey(raw_frame[1])); }
+    if (raw_frame[1] <= 127) { MyRCKey[1] = 0; MyRCKey[2] = RC_Matching(Rc2MyRcKey(raw_frame[1])); }
 
     // 摇杆通道2：RC[3] 对应 前进/后退
-    if (RcData[2] > 127) { MyRCKey[4] = 0; MyRCKey[3] = RC_Matching(Rc2MyRcKey(RcData[2])); }
-    if (RcData[2] <= 127) { MyRCKey[3] = 0; MyRCKey[4] = RC_Matching(Rc2MyRcKey(RcData[2])); }
+    if (raw_frame[2] > 127) { MyRCKey[4] = 0; MyRCKey[3] = RC_Matching(Rc2MyRcKey(raw_frame[2])); }
+    if (raw_frame[2] <= 127) { MyRCKey[3] = 0; MyRCKey[4] = RC_Matching(Rc2MyRcKey(raw_frame[2])); }
 
     // 摇杆通道3：RC[5] 对应 上升/下降
-    if (RcData[3] > 127) { MyRCKey[6] = 0; MyRCKey[5] = RC_Matching(Rc2MyRcKey(RcData[3])); }
-    if (RcData[3] <= 127) { MyRCKey[6] = RC_Matching(Rc2MyRcKey(RcData[3])); MyRCKey[5] = 0; }
+    if (raw_frame[3] > 127) { MyRCKey[6] = 0; MyRCKey[5] = RC_Matching(Rc2MyRcKey(raw_frame[3])); }
+    if (raw_frame[3] <= 127) { MyRCKey[6] = RC_Matching(Rc2MyRcKey(raw_frame[3])); MyRCKey[5] = 0; }
 
-    // 摇杆通道4：RC[7] 对应 左右平移（或 yaw，对调后）
-    if (RcData[4] > 127) { MyRCKey[8] = 0; MyRCKey[7] = RC_Matching(Rc2MyRcKey(RcData[4])); }
-    if (RcData[4] <= 127) { MyRCKey[7] = 0; MyRCKey[8] = RC_Matching(Rc2MyRcKey(RcData[4])); }
+    // 摇杆通道4：RC[7] 对应 左右平移
+    if (raw_frame[4] > 127) { MyRCKey[8] = 0; MyRCKey[7] = RC_Matching(Rc2MyRcKey(raw_frame[4])); }
+    if (raw_frame[4] <= 127) { MyRCKey[7] = 0; MyRCKey[8] = RC_Matching(Rc2MyRcKey(raw_frame[4])); }
 
     // 按键通道
-    MyRCKey[9]  = RcData[5];   // 舵机角度
-    MyRCKey[10] = RcData[6];   // 速度档位(SC)
-    MyRCKey[11] = RcData[7];   // 舵机档位(SB)
-    MyRCKey[SD] = RcData[8];   // SD/PITCH使能；关闭后目标平滑回零
-    RC_UpdateYawSwitch(RcData[9], HAL_GetTick()); // 连续3帧确认后才切换YAW
-    MyRCKey[SI] = (RcData[10] == 1U) ? 1U : 0U; // SI按住累加PITCH目标
+    MyRCKey[9]  = raw_frame[5];   // 舵机角度 (SA)
+    MyRCKey[10] = raw_frame[6];   // 速度档位 (SC: 0=慢, 1=中, 2=快)
+    MyRCKey[11] = raw_frame[7];   // 舵机档位 (SB)
+    MyRCKey[SD] = raw_frame[8];   // SD/PITCH使能；关闭后目标平滑回零
+    RC_UpdateYawSwitch(raw_frame[9], now_ms); // 连续3帧确认后才切换YAW
+    MyRCKey[SI] = (raw_frame[10] == 1U) ? 1U : 0U; // SI按住累加PITCH目标
 
-    RcData[0] = 0;  // 帧头清零，防止重复解析
+    raw_frame[0] = 0;  // 帧头清零，防止重复解析
 }
 
 /**
