@@ -218,10 +218,14 @@ void Mate_Task(void)
 {
     uint8_t rc_keys[MyRcLength];
     FLOAT_Angle angle_snap;
+    FLOAT_Gyro gyro_snap;
     uint32_t imu_sid = 0;
     uint32_t imu_sms = 0;
+    uint32_t gyro_sms = 0;
     uint8_t imu_cal = 0;
+    uint8_t gyro_valid = 0;
     uint8_t imu_healthy;
+    uint8_t gyro_healthy;
     uint32_t now_ms;
     uint32_t elapsed_ms;
     float dt_s;
@@ -264,10 +268,12 @@ void Mate_Task(void)
         RCServo_Calc(rc_keys);
     }
 
-    // 原子读取 IMU 姿态与时间戳，检查校准与断流状态
+    // 原子读取 IMU 姿态与角速度时间戳，检查校准与断流状态
     IMU_GetSnapshot(&angle_snap, &imu_sid, &imu_sms, &imu_cal);
+    IMU_GetGyroSnapshot(&gyro_snap, &gyro_sms, &gyro_valid);
     (void)imu_sid;
     imu_healthy = Is_IMU_Healthy(imu_cal, imu_sms, now_ms);
+    gyro_healthy = Is_IMU_Healthy(gyro_valid, gyro_sms, now_ms);
 
     // ===== 2. RcData[9]独立控制YAW PID，上升沿锁定当前航向 =====
     if (imu_healthy && rc_keys[YAW_PID_SWITCH] == 1U && last_yaw_pid_state == 0U)
@@ -294,12 +300,25 @@ void Mate_Task(void)
     if (imu_healthy)
     {
         if (yaw_xishu > 0.0f)
-            PID_UpdateWrapped(&PID_yaw, yaw_target, angle_snap.yaw, dt_s);
+        {
+            if (gyro_healthy)
+                PID_UpdateWrappedWithRate(&PID_yaw, yaw_target, angle_snap.yaw, gyro_snap.yaw_dps, dt_s);
+            else
+                PID_UpdateWrapped(&PID_yaw, yaw_target, angle_snap.yaw, dt_s);
+        }
         else
             PID_Reset(&PID_yaw);
 
-        PID_Update(&PID_rol, 0.0f,       angle_snap.rol, dt_s);
-        PID_Update(&PID_pit, pit_target, angle_snap.pit, dt_s);
+        if (gyro_healthy)
+        {
+            PID_UpdateWithRate(&PID_rol, 0.0f,       angle_snap.rol, gyro_snap.rol_dps, dt_s);
+            PID_UpdateWithRate(&PID_pit, pit_target, angle_snap.pit, gyro_snap.pit_dps, dt_s);
+        }
+        else
+        {
+            PID_Update(&PID_rol, 0.0f,       angle_snap.rol, dt_s);
+            PID_Update(&PID_pit, pit_target, angle_snap.pit, dt_s);
+        }
 
         pid_dev[0] = -yaw_xishu * PID_yaw.OutPut;
         pid_dev[1] =  yaw_xishu * PID_yaw.OutPut;

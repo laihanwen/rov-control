@@ -1,13 +1,15 @@
 #include "main.h"
 #include "imu.h"
 #include "usart.h"
+#include "rov_config.h"
 #include <string.h>
 
-// 主要负责读取和解析 H30 陀螺仪
+// 主要负责读取和解析 H30 陀螺仪（欧拉角 TLV 0x40 + 三轴角速度 TLV 0x20）
 
 // 全局变量
 FLOAT_Angle Angle_Measure;
 FLOAT_Angle preangle;
+FLOAT_Gyro  Gyro_Measure = {0};
 uint8_t imu_data_ready = 0;
 
 // 陀螺仪漂移补偿相关
@@ -17,6 +19,8 @@ uint8_t imu_offset_calibrated = 0;
 // 遥测与主循环原子快照元数据
 static volatile uint32_t imu_sample_id = 0;
 static volatile uint32_t imu_sample_ms = 0;
+static volatile uint32_t imu_gyro_sample_ms = 0;
+static volatile uint8_t  imu_gyro_valid = 0;
 
 // 最大帧长度 + 安全余量
 #define H30_MAX_FRAME_LEN 270
@@ -57,6 +61,17 @@ static int32_t h30_read_i32_le(const uint8_t *p)
     return (int32_t)raw;
 }
 
+static void h30_send_cmd(uint8_t *frame, uint16_t len, uint32_t delay_ms)
+{
+    if (len < 6U) return;
+    h30_checksum_t ck = h30_calculate_checksum(&frame[2], (uint16_t)(len - 4U));
+    frame[len - 2U] = ck.ck1;
+    frame[len - 1U] = ck.ck2;
+    HAL_UART_Transmit(&huart1, frame, len, 100);
+    if (delay_ms > 0U)
+        HAL_Delay(delay_ms);
+}
+
 void h30_reset_parser(void)
 {
     h30_state = H30_STATE_IDLE;
@@ -66,35 +81,26 @@ void h30_reset_parser(void)
 
 void h30_configure(void)
 {
+    // 所有命令统一由 h30_send_cmd() 动态计算 Fletcher (ck1, ck2) 校验和
     // 1. 查询当前输出内容
-    uint8_t query_output_cmd[] = {0x59, 0x53, 0x04, 0x00, 0x00, 0x3B, 0x6E};
-    HAL_UART_Transmit(&huart1, query_output_cmd, sizeof(query_output_cmd), 100);
-    HAL_Delay(50);
+    uint8_t query_output_cmd[] = {0x59, 0x53, 0x04, 0x00, 0x00, 0x00, 0x00};
+    h30_send_cmd(query_output_cmd, sizeof(query_output_cmd), 50U);
 
-    // 2. 配置输出内容：启用欧拉角(0x40)等必要数据
+    // 2. 配置输出内容（保持既有位图并动态校验）
     uint8_t output_cmd[] = {0x59, 0x53, 0x04, 0x02, 0x00, 0x00, 0x08, 0x00, 0x00};
-    uint8_t check_data[] = {0x04, 0x02, 0x00, 0x00, 0x08};
-    h30_checksum_t checksum = h30_calculate_checksum(check_data, sizeof(check_data));
-    output_cmd[7] = checksum.ck1;
-    output_cmd[8] = checksum.ck2;
-
-    HAL_UART_Transmit(&huart1, output_cmd, sizeof(output_cmd), 100);
-    HAL_Delay(50);
+    h30_send_cmd(output_cmd, sizeof(output_cmd), 50U);
 
     // 3. 配置波特率 460800
-    uint8_t baud_cmd[] = {0x59, 0x53, 0x02, 0x04, 0x00, 0x04, 0x10, 0x2A};
-    HAL_UART_Transmit(&huart1, baud_cmd, sizeof(baud_cmd), 100);
-    HAL_Delay(100);
+    uint8_t baud_cmd[] = {0x59, 0x53, 0x02, 0x04, 0x00, 0x04, 0x00, 0x00};
+    h30_send_cmd(baud_cmd, sizeof(baud_cmd), 100U);
 
     // 4. 配置输出频率 100Hz
-    uint8_t freq_cmd[] = {0x59, 0x53, 0x03, 0x0A, 0x00, 0x08, 0x15, 0x32};
-    HAL_UART_Transmit(&huart1, freq_cmd, sizeof(freq_cmd), 100);
-    HAL_Delay(50);
+    uint8_t freq_cmd[] = {0x59, 0x53, 0x03, 0x0A, 0x00, 0x08, 0x00, 0x00};
+    h30_send_cmd(freq_cmd, sizeof(freq_cmd), 50U);
 
     // 5. 配置为 VRU 模式
-    uint8_t mode_cmd[] = {0x59, 0x53, 0x4D, 0x12, 0x00, 0x02, 0x02, 0x63, 0xCF};
-    HAL_UART_Transmit(&huart1, mode_cmd, sizeof(mode_cmd), 100);
-    HAL_Delay(50);
+    uint8_t mode_cmd[] = {0x59, 0x53, 0x4D, 0x12, 0x00, 0x02, 0x02, 0x00, 0x00};
+    h30_send_cmd(mode_cmd, sizeof(mode_cmd), 50U);
 }
 
 void h30_parse_data(uint8_t *data, uint16_t len)
@@ -124,7 +130,22 @@ void h30_parse_data(uint8_t *data, uint16_t len)
 
         const uint8_t *packet_data = payload_ptr + pos + 2U;
 
-        if (data_id == 0x40U && data_len >= 12U) {
+        if (data_id == 0x20U && data_len >= 12U) {
+            float raw_g[3];
+            raw_g[0] = (float)h30_read_i32_le(&packet_data[0]) * 0.000001f;
+            raw_g[1] = (float)h30_read_i32_le(&packet_data[4]) * 0.000001f;
+            raw_g[2] = (float)h30_read_i32_le(&packet_data[8]) * 0.000001f;
+
+            Gyro_Measure.gx = raw_g[0];
+            Gyro_Measure.gy = raw_g[1];
+            Gyro_Measure.gz = raw_g[2];
+            Gyro_Measure.pit_dps = ROV_IMU_GYRO_PITCH_SIGN * raw_g[ROV_IMU_GYRO_PITCH_IDX];
+            Gyro_Measure.rol_dps = ROV_IMU_GYRO_ROLL_SIGN  * raw_g[ROV_IMU_GYRO_ROLL_IDX];
+            Gyro_Measure.yaw_dps = ROV_IMU_GYRO_YAW_SIGN   * raw_g[ROV_IMU_GYRO_YAW_IDX];
+
+            imu_gyro_sample_ms = HAL_GetTick();
+            imu_gyro_valid = 1U;
+        } else if (data_id == 0x40U && data_len >= 12U) {
             int32_t pitch_raw = h30_read_i32_le(&packet_data[0]);
             int32_t roll_raw  = h30_read_i32_le(&packet_data[4]);
             int32_t yaw_raw   = h30_read_i32_le(&packet_data[8]);
@@ -154,7 +175,6 @@ void h30_parse_data(uint8_t *data, uint16_t len)
             imu_sample_ms = HAL_GetTick();
             imu_sample_id++;
             imu_data_ready = 1U;
-            break;
         }
 
         pos = (uint16_t)(pos + 2U + data_len);
@@ -219,6 +239,16 @@ void IMU_GetSnapshot(FLOAT_Angle *angle, uint32_t *sample_id,
     __set_PRIMASK(primask);
 }
 
+void IMU_GetGyroSnapshot(FLOAT_Gyro *gyro, uint32_t *sample_ms, uint8_t *valid)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (gyro != NULL)      *gyro      = Gyro_Measure;
+    if (sample_ms != NULL) *sample_ms = imu_gyro_sample_ms;
+    if (valid != NULL)     *valid     = imu_gyro_valid;
+    __set_PRIMASK(primask);
+}
+
 void imu_reset_offset(void)
 {
     uint32_t primask = __get_PRIMASK();
@@ -229,5 +259,8 @@ void imu_reset_offset(void)
     imu_offset.yaw = 0.0f;
     imu_sample_id = 0;
     imu_sample_ms = 0;
+    memset(&Gyro_Measure, 0, sizeof(Gyro_Measure));
+    imu_gyro_valid = 0;
+    imu_gyro_sample_ms = 0;
     __set_PRIMASK(primask);
 }

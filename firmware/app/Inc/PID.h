@@ -35,6 +35,10 @@ void PID_Init(PID_TYPE *PID, float32_t P, float32_t I, float32_t D,
 void PID_Reset(PID_TYPE *PID);
 void PID_Update(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s);
 void PID_UpdateWrapped(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s);
+void PID_UpdateWithRate(PID_TYPE *PID, float32_t target, float32_t measure,
+                        float32_t rate_dps, float32_t dt_s);
+void PID_UpdateWrappedWithRate(PID_TYPE *PID, float32_t target, float32_t measure,
+                               float32_t rate_dps, float32_t dt_s);
 void PID_Postion_Cal(PID_TYPE *PID, float32_t target, float32_t measure);
 
 #endif

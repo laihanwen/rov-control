@@ -100,10 +100,14 @@ int HAL_UART_AbortReceive(UART_HandleTypeDef *h)
 } while (0)
 /* IMU input is supplied by each test; parsing/configuration is outside scope. */
 FLOAT_Angle Angle_Measure;
+FLOAT_Gyro Gyro_Measure;
 uint8_t imu_data_ready;
 uint8_t imu_offset_calibrated = 1U;
 static uint8_t mock_imu_use_fake_tick = 1U;
 static uint32_t mock_imu_sample_ms = 0U;
+static uint8_t mock_gyro_valid = 0U;
+static uint8_t mock_gyro_use_fake_tick = 1U;
+static uint32_t mock_gyro_sample_ms = 0U;
 void h30_configure(void) {}
 void h30_reset_parser(void) { h30_parser_reset_count++; }
 uint8_t h30_data_callback(uint8_t byte) { (void)byte; return 0; }
@@ -116,6 +120,15 @@ void IMU_GetSnapshot(FLOAT_Angle *angle, uint32_t *sample_id,
     if (sample_id != NULL)  *sample_id  = 0;
     if (sample_ms != NULL)  *sample_ms  = mock_imu_use_fake_tick ? fake_tick : mock_imu_sample_ms;
     if (calibrated != NULL) *calibrated = imu_offset_calibrated;
+    __set_PRIMASK(primask);
+}
+void IMU_GetGyroSnapshot(FLOAT_Gyro *gyro, uint32_t *sample_ms, uint8_t *valid)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (gyro != NULL)      *gyro      = Gyro_Measure;
+    if (sample_ms != NULL) *sample_ms = mock_gyro_use_fake_tick ? fake_tick : mock_gyro_sample_ms;
+    if (valid != NULL)     *valid     = mock_gyro_valid;
     __set_PRIMASK(primask);
 }
 '''

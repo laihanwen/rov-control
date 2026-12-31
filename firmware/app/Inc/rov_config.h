@@ -42,4 +42,13 @@
 #define ROV_IMU_TIMEOUT_MS          300U
 #define ROV_RC_DEADZONE             35U
 
+/* H30 gyroscope TLV (0x20: [0]=gx, [1]=gy, [2]=gz in deg/s) -> body rate mapping.
+ * Adjust index/sign here if H30 mounting orientation differs from default ENU. */
+#define ROV_IMU_GYRO_PITCH_IDX      0U
+#define ROV_IMU_GYRO_PITCH_SIGN     ( 1.0f)
+#define ROV_IMU_GYRO_ROLL_IDX       1U
+#define ROV_IMU_GYRO_ROLL_SIGN      ( 1.0f)
+#define ROV_IMU_GYRO_YAW_IDX        2U
+#define ROV_IMU_GYRO_YAW_SIGN       ( 1.0f)
+
 #endif

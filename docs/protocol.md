@@ -72,5 +72,5 @@
 | 主舵机 | 执行机构 | `TIM8_CH1` / `PC6` | — | 50 Hz，0.5–2.5 ms（上电 `4000` = 2.0 ms） |
 | SG90 | 摄像头 | `TIM8_CH2` / `PC7` | — | 50 Hz，1.0–2.0 ms / 45°–135°（上电 `3000` = 1.5 ms） |
 
-- **串口**：`USART1`（`PB6`/`PB7`，`460800` 8N1）接 H30 IMU；`USART2`（`PA2`/`PA3`，`ROV_CONTROL_UART_BAUD = 9600` 8N1）接香橙派 5 Max。
+- **串口**：`USART1`（`PB6`/`PB7`，`460800` 8N1）接 H30 IMU（同时支持欧拉角 TLV `0x40` 与三轴角速度 TLV `0x20`；角速度新鲜 `< 300 ms` 时自动用于 PID 阻尼，否则无缝回退至角度微分）；`USART2`（`PA2`/`PA3`，`ROV_CONTROL_UART_BAUD = 9600` 8N1）接香橙派 5 Max。
 - **已移除冗余外设**：`TIM2_CH1/CH2`（原 9/10 号附加推 `PA0/PA1`）、`TIM2_CH4`（`PB11`）、`TIM8_CH4`（`PC9`）、`TIM1`、`USART3`。

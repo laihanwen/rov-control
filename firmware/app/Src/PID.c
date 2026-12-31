@@ -19,7 +19,8 @@ static float32_t PID_Wrap180(float32_t angle)
 }
 
 static void PID_UpdateCore(PID_TYPE *PID, float32_t error, float32_t measure,
-                           float32_t dt_s, uint8_t wrap_meas)
+                           float32_t dt_s, uint8_t wrap_meas,
+                           uint8_t use_ext_rate, float32_t ext_rate_dps)
 {
     float32_t dt_clamped = dt_s;
     if (dt_clamped < ROV_CONTROL_MIN_DT_S) dt_clamped = ROV_CONTROL_MIN_DT_S;
@@ -28,8 +29,14 @@ static void PID_UpdateCore(PID_TYPE *PID, float32_t error, float32_t measure,
 
     PID->Error = error;
 
-    // 微分先行：仅对测量值求导，避免目标阶跃引发微分冲击；首拍输出 0
-    if (!PID->HasPrev)
+    // 有新鲜 H30 角速度时优先直接用陀螺仪做阻尼，否则回退为微分先行
+    if (use_ext_rate)
+    {
+        PID->Differ = -ext_rate_dps * ROV_CONTROL_NOMINAL_DT_S;
+        PID->PreMeasure = measure;
+        PID->HasPrev = 1U;
+    }
+    else if (!PID->HasPrev)
     {
         PID->PreMeasure = measure;
         PID->HasPrev = 1U;
@@ -104,13 +111,27 @@ void PID_Reset(PID_TYPE *PID)
 void PID_Update(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s)
 {
     if (PID == NULL) return;
-    PID_UpdateCore(PID, target - measure, measure, dt_s, 0U);
+    PID_UpdateCore(PID, target - measure, measure, dt_s, 0U, 0U, 0.0f);
 }
 
 void PID_UpdateWrapped(PID_TYPE *PID, float32_t target, float32_t measure, float32_t dt_s)
 {
     if (PID == NULL) return;
-    PID_UpdateCore(PID, PID_Wrap180(target - measure), measure, dt_s, 1U);
+    PID_UpdateCore(PID, PID_Wrap180(target - measure), measure, dt_s, 1U, 0U, 0.0f);
+}
+
+void PID_UpdateWithRate(PID_TYPE *PID, float32_t target, float32_t measure,
+                        float32_t rate_dps, float32_t dt_s)
+{
+    if (PID == NULL) return;
+    PID_UpdateCore(PID, target - measure, measure, dt_s, 0U, 1U, rate_dps);
+}
+
+void PID_UpdateWrappedWithRate(PID_TYPE *PID, float32_t target, float32_t measure,
+                               float32_t rate_dps, float32_t dt_s)
+{
+    if (PID == NULL) return;
+    PID_UpdateCore(PID, PID_Wrap180(target - measure), measure, dt_s, 1U, 1U, rate_dps);
 }
 
 void PID_Postion_Cal(PID_TYPE *PID, float32_t target, float32_t measure)
