@@ -12,6 +12,22 @@
 | `tests/` | 协议联调、控制算法与集成测试 |
 | `tools/` | 调试、烧录、日志分析等辅助脚本 |
 
+## 构建与环境验证（方案 A）
+
+本仓库推荐统一使用 **CMake + Ninja + Arm GNU Toolchain (`arm-none-eabi-gcc`)** 编译 STM32F405RGTx 固件，使用宿主机 GCC 运行 C 单元测试，使用 Python 运行上位机/协议测试。
+
+- 工具链文件：[cmake/toolchains/arm-none-eabi-gcc.cmake](cmake/toolchains/arm-none-eabi-gcc.cmake)
+- 预设文件：[CMakePresets.json](CMakePresets.json)（支持 `firmware-debug`、`firmware-release`、`host-tests`）
+- 本机 E 盘覆盖预设：`CMakeUserPresets.json`（已被 `.gitignore` 忽略，将构建目录与 `ccache` 等缓存重定向至 E 盘）
+- 环境自检脚本：[tools/verify_env.py](tools/verify_env.py)
+
+运行环境自检：
+
+```powershell
+. E:\project_rov\.cache\env.ps1
+python tools/verify_env.py
+```
+
 ## 开发约定
 
 - 默认分支：`main`

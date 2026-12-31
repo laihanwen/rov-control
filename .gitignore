@@ -1,6 +1,7 @@
 # C / C++ / CMake / STM32 build outputs
 build/
 cmake-build-*/
+CMakeUserPresets.json
 out/
 *.o
 *.obj
