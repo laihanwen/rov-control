@@ -23,7 +23,7 @@ sudo usermod -aG dialout $USER
 
 ## 安装与运行
 
-需要 Python 3.9+（本机开发环境可直接使用 `E:\project_rov\.venv`）。
+需要 Python 3.9+。
 
 ```bash
 # 香橙派 5 Max (Linux)
